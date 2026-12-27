@@ -291,17 +291,19 @@ export function buildComparison(grid: Grid, container: HTMLElement, btn: HTMLEle
       const index = item.querySelector<HTMLElement>("._scf_comp_label_index");
       const name = item.querySelector<HTMLElement>("._scf_comp_label_name");
       if (!index || !name) continue;
+      const style = getComputedStyle(item);
+      if (Math.abs(name.offsetHeight - 2 * parseFloat(style.lineHeight)) > 1) continue;
       const { lines, charsInLastLine } = wrappedLineInfo(name);
       if (lines !== 2 || charsInLastLine > 2) continue;
 
-      const style = getComputedStyle(item);
       const contentWidth = item.clientWidth -
         parseFloat(style.paddingLeft) -
         parseFloat(style.paddingRight);
       const requiredWidth = index.getBoundingClientRect().width + unwrappedTextWidth(name.textContent || "");
       if (contentWidth <= 0 || requiredWidth <= contentWidth) continue;
       const baseFontSize = parseFloat(style.fontSize);
-      item.style.fontSize = `${baseFontSize * Math.max(0, contentWidth - 0.5) / requiredWidth}px`;
+      // System fonts can get proportionally wider at smaller optical sizes.
+      item.style.fontSize = `${baseFontSize * contentWidth / requiredWidth * 0.98}px`;
     }
   }
 
@@ -335,7 +337,33 @@ export function buildComparison(grid: Grid, container: HTMLElement, btn: HTMLEle
     if (cfgSourceTitleLayout() === "filled") {
       labelEl!.classList.add("_scf_comp_label_columns");
       labelEl!.style.gridTemplateColumns = `repeat(${comp.visibleCols.length}, minmax(0, 1fr))`;
+      // Avoid stacks of individual letters when a narrow screen has many
+      // sources. Keep the normal hover-aligned columns whenever they fit.
+      const columnWidth = viewportWidth / comp.visibleCols.length;
+      if (columnWidth < 120) {
+        const style = getComputedStyle(labelEl!);
+        const contentHeight = labelEl!.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+        const tall = contentHeight > 8 * parseFloat(style.lineHeight);
+        // Even short names need room for a two-digit index and padding.
+        if (tall || columnWidth < 64) {
+          const minWidth = tall ? "12em" : "6em";
+          labelEl!.style.gridTemplateColumns = `repeat(auto-fit, minmax(min(100%, ${minWidth}), 1fr))`;
+        }
+      }
       compactNearOrphanedColumnLabels();
+    }
+    // In very small windows a wall of titles can cover the image and leave
+    // no space for the controls. Keep the current title and its position;
+    // the Sources menu still carries the full list.
+    const count = comp.visibleCols.length;
+    const maxHeight = Math.min(window.innerHeight * 2 / 3, window.innerHeight - 160);
+    if (count > 1 && labelEl!.offsetHeight > maxHeight) {
+      const position = comp.visibleCols.indexOf(col);
+      const selected = labelEl!.children[position] as HTMLElement;
+      selected.style.fontSize = "";
+      selected.querySelector("._scf_comp_label_index")!.textContent = `${position + 1}/${count}  `;
+      labelEl!.replaceChildren(selected);
+      labelEl!.style.gridTemplateColumns = "1fr";
     }
     // Row navigation can change the names themselves — surface the banner so
     // the change is visible even in auto-hidden chrome. (Column switches only
@@ -559,7 +587,7 @@ export function buildComparison(grid: Grid, container: HTMLElement, btn: HTMLEle
   }
 
   // Thumbnail navigation minimap
-  const navMap = createNavMap(compDiv, allRowData, comp);
+  const navMap = createNavMap(compDiv, allRowData, comp, labelEl);
   comp.updateNavMap = navMap.updateNavMap;
 
   // Bottom-left toolbar (hosts source menu + fill canvas toggle)
@@ -635,14 +663,34 @@ export function buildComparison(grid: Grid, container: HTMLElement, btn: HTMLEle
     navMap.updateNavMap();
   });
 
-  const onResize = () => {
+  const onResize = (entries: ResizeObserverEntry[]) => {
     comp.updateScrollSpacers?.();
     if (comparisonViewportWidth() !== labelViewportWidth) buildLabel(comp.currentCol);
+    // Full-width titles can run under the corner button and the row list.
+    // A resize can change the side clearance even if the text stays the same size.
+    const titlesResized = entries.some(({ target }) => target === labelEl || target === compDiv);
+    if (titlesResized) {
+      const { width, bottom } = labelEl!.getBoundingClientRect();
+      const sideSpace = (labelViewportWidth - width) / 2;
+      closeBtn.closeBtnEl.style.setProperty("--_scf_title_bottom", sideSpace < 108 ? bottom + "px" : "0px");
+      rowNav.rowNavEl?.style.setProperty("--_scf_nav_top", Math.max(36, sideSpace < 52 ? bottom : 0) + "px");
+      // Leave room for a 44px close button and the three toolbar buttons.
+      toolbar.toolbarEl.classList.toggle("_scf_horizontal", window.innerHeight - bottom < 224);
+      navMap.updateNavMap();
+    }
+    if (rowNav.rowNavEl && (titlesResized || entries.some(({ target }) => target === navMap.navMapImg))) {
+      const mapHeight = navMap.navMapImg.offsetHeight;
+      rowNav.rowNavEl.style.setProperty("--_scf_nav_bottom", Math.max(36, mapHeight + 24) + "px");
+      // Reflow can shrink the list after the initial row has been selected.
+      rowNav.rowNavEl.querySelector("._scf_active")?.scrollIntoView({ block: "nearest" });
+    }
   };
   let spacerResizeObserver: ResizeObserver | null = null;
   if (typeof ResizeObserver !== "undefined") {
     spacerResizeObserver = new ResizeObserver(onResize);
     spacerResizeObserver.observe(compDiv);
+    spacerResizeObserver.observe(labelEl);
+    spacerResizeObserver.observe(navMap.navMapImg);
     if (allRowData[0]) spacerResizeObserver.observe(allRowData[0].rowDiv);
     if (allRowData[allRowData.length - 1]) {
       spacerResizeObserver.observe(allRowData[allRowData.length - 1].rowDiv);

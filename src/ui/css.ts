@@ -154,10 +154,14 @@ export function injectCSS(): void {
     ._scf_row_nav {
       position: fixed;
       right: 12px;
-      top: 50%;
-      transform: translateY(-50%);
+      --_scf_nav_top: 36px;
+      --_scf_nav_bottom: 36px;
+      top: var(--_scf_nav_top);
+      bottom: var(--_scf_nav_bottom);
+      height: max-content;
+      margin-block: auto;
       box-sizing: border-box;
-      max-height: calc(100vh - 72px);
+      max-height: calc(100vh - var(--_scf_nav_top) - var(--_scf_nav_bottom));
       overflow-y: auto;
       scrollbar-width: none;
       display: flex;
@@ -169,6 +173,7 @@ export function injectCSS(): void {
     }
     ._scf_row_nav::-webkit-scrollbar { display: none; }
     ._scf_row_nav_item {
+      flex-shrink: 0;
       width: 24px;
       height: 24px;
       border-radius: 50%;
@@ -249,48 +254,68 @@ export function injectCSS(): void {
     ._scf_comp_label {
       position: fixed;
       top: 0;
-      left: 50%;
       z-index: 2147483647;
       background: none;
       color: #fff;
       font: bold 16px/1 system-ui, sans-serif;
       padding: 10px 0;
       pointer-events: none;
-      white-space: nowrap;
-      width: max-content;
-      transform: translateX(-50%);
+      white-space: normal;
       text-shadow: 0 1px 4px rgba(0,0,0,.7);
       transition: opacity .15s ease;
     }
-    ._scf_comp_label_item:not(:last-child) {
-      margin-right: .5em;
+    /* Wrap whole numbered titles first. Only a title wider than the
+       available row needs to break inside its name. */
+    ._scf_comp_label:not(._scf_comp_label_columns) {
+      left: calc(var(--_scf_comp_viewport_width, 100vw) / 2);
+      transform: translateX(-50%);
+      width: max-content;
+      max-width: calc(var(--_scf_comp_viewport_width, 100vw) - 16px);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: start;
+      gap: 4px .75em;
+      line-height: 1.15;
+    }
+    @media (max-width: 640px) {
+      ._scf_comp_label:not(._scf_comp_label_columns) {
+        font-size: 13px;
+      }
     }
     ._scf_comp_label_columns {
       left: 0;
       width: var(--_scf_comp_viewport_width, 100vw);
       display: grid;
       align-items: start;
-      white-space: normal;
-      transform: none;
+      row-gap: 4px;
     }
-    ._scf_comp_label_columns ._scf_comp_label_item {
+    @media (max-height: 460px) {
+      ._scf_comp_label,
+      ._scf_comp_label:not(._scf_comp_label_columns) {
+        font-size: 13px;
+        padding-block: 5px;
+        row-gap: 1px;
+      }
+    }
+    ._scf_comp_label_item {
       box-sizing: border-box;
       min-width: 0;
       max-width: 100%;
-      margin-right: 0;
-      padding: 0 6px;
-      width: fit-content;
-      justify-self: center;
       text-align: left;
       display: grid;
       grid-template-columns: max-content minmax(0, 1fr);
-      white-space: normal;
       overflow-wrap: anywhere;
     }
-    ._scf_comp_label_index {
-      white-space: nowrap;
+    ._scf_comp_label_columns ._scf_comp_label_item {
+      padding: 0 6px;
+      width: fit-content;
+      justify-self: center;
     }
-    ._scf_comp_label_columns ._scf_comp_label_name {
+    ._scf_comp_label_index {
+      white-space: pre;
+    }
+    ._scf_comp_label_name {
       min-width: 0;
       overflow-wrap: anywhere;
     }
@@ -346,7 +371,7 @@ export function injectCSS(): void {
     }
     ._scf_close_btn {
       position: fixed;
-      top: max(16px, calc(env(safe-area-inset-top) + 16px));
+      top: clamp(calc(env(safe-area-inset-top) + 16px), var(--_scf_title_bottom, 0px), calc(100vh - 60px));
       z-index: 2147483647;
       display: flex;
       align-items: center;
@@ -488,7 +513,9 @@ export function injectCSS(): void {
       position: absolute;
       left: 10px;
       bottom: 62px;
-      width: min(280px, calc(100vw - 32px));
+      width: max-content;
+      min-width: min(280px, calc(100vw - 52px));
+      max-width: min(420px, calc(100vw - 52px));
       max-height: min(360px, calc(100vh - 96px));
       overflow-y: auto;
       padding: 6px;
@@ -499,6 +526,16 @@ export function injectCSS(): void {
       backdrop-filter: blur(10px);
       scrollbar-width: thin;
       scrollbar-color: rgba(255,255,255,.32) transparent;
+    }
+    /* A tall banner can push the close button into a vertical toolbar. */
+    ._scf_toolbar._scf_horizontal {
+      flex-direction: row;
+      align-items: flex-end;
+    }
+    ._scf_toolbar._scf_horizontal ._scf_source_menu_panel {
+      position: fixed;
+      left: 16px;
+      bottom: 78px;
     }
     ._scf_source_option {
       display: grid;
@@ -525,9 +562,8 @@ export function injectCSS(): void {
       text-align: right;
     }
     ._scf_source_option_name {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      overflow-wrap: anywhere;
+      white-space: normal;
     }
     ._scf_fill_canvas_toggle {
       position: relative;

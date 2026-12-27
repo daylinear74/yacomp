@@ -63,6 +63,7 @@ export function createNavMap(
   compDiv: HTMLDivElement,
   allRowData: RowData[],
   comp: Comp,
+  titleBar: HTMLElement,
 ): NavMap {
   const navMapEl = document.createElement("div");
   navMapEl.className = "_scf_nav_map";
@@ -93,7 +94,10 @@ export function createNavMap(
     const row = rd.rowDiv;
     const rw = row.offsetWidth || 1;
     const rh = row.offsetHeight || 1;
-    const scl = Math.min(NAV_MAX / rw, NAV_MAX / rh);
+    // On short windows leave space above the map for the banner, close
+    // button, and at least one clickable row number.
+    const maxHeight = Math.max(NAV_MIN, compDiv.clientHeight - titleBar.offsetHeight - 80);
+    const scl = Math.min(NAV_MAX / rw, Math.min(NAV_MAX, maxHeight) / rh);
     navMapEl.style.width = Math.max(Math.round(rw * scl), NAV_MIN) + "px";
     navMapEl.style.height = Math.max(Math.round(rh * scl), NAV_MIN) + "px";
     const rowTop = row.offsetTop;

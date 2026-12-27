@@ -120,7 +120,7 @@ test("loading spinner stays at viewport center for a narrow left-aligned source"
     // its rightmost source, followed by a mouse sweep to the left source while
     // the image row itself is narrow and pinned to the viewport's left edge.
     await page.keyboard.press("Digit3");
-    await expect(caption).toHaveText("TWN(Gamma=0 92) (C3, R1)");
+    await expect(caption).toHaveText("TWN(Gamma=0.92) (C3, R1)");
     await firstRow.evaluate((element) => {
       const row = element as HTMLElement;
       row.style.width = "320px";
@@ -203,7 +203,7 @@ test("loading spinner ignores a stale sizer and prior source after a rapid B to 
     await gates.b.started;
     await page.keyboard.press("Digit3");
     await gates.c.started;
-    await expect(caption).toHaveText("TWN(Gamma=0 92) (C3, R1)");
+    await expect(caption).toHaveText("TWN(Gamma=0.92) (C3, R1)");
 
     // B's terminal error is stale as soon as C owns the row. Its later real
     // load is stale too; neither completion path may clear C's pending state.
@@ -2117,6 +2117,69 @@ test("slow.pics: the banner shows the current row's names and follows key naviga
   await expect(spans.nth(1)).toHaveCSS("opacity", "1");
 });
 
+// The six labels at slow.pics/c/FsywvgBh used to extend past both edges
+// of a 1920px window. Checking text alone would miss that regression.
+const LONG_SOURCE_TITLES = [
+  "JPN UHD|TC Entertainment(2022/CM v2.9/FEL) (Tonemapped) (EL Baked) (B)",
+  "GBR/GER/HKG UHD(CM v2.9/FEL) (Tonemapped) (EL Baked) (B)",
+  "FRA UHD|Gaumont(2024/CM v2.9/FEL) (Tonemapped) (EL Baked) (B)",
+  "USA UHD|Sony Pictures(2025/CM v2.9/MEL) (Tonemapped) (B)",
+  "USA UHD|Sony Pictures (2017/HDR) (Tonemapped) (B)",
+  "JPN BD|TC Entertainment(2022) (B)",
+];
+
+for (const layout of ["dense", "filled"] as const) {
+  test(`slow.pics: ${layout} titles fit the viewer and stay clear of controls`, async ({ page }) => {
+    await page.setViewportSize({ width: 1920, height: 900 });
+    await page.goto("/");
+    await setConfig(page, {
+      sourceTitleLayout: layout, uiChromeMode: "always", closeBtnPosition: "left", defaultZoomMode: "fit",
+    });
+    await page.evaluate((names) => {
+      window.collection!.comparisons = Array.from({ length: 25 }, (_, row) => ({
+        images: names.map((name, col) => ({ name, publicFileName: `title-${row}-${col}.webp` })),
+      }));
+    }, LONG_SOURCE_TITLES);
+    await page.keyboard.press("v");
+    const titles = page.locator("._scf_comp_label_name");
+    await expect(titles).toHaveText(LONG_SOURCE_TITLES);
+    await page.locator("._scf_row_nav_item").nth(15).click();
+    await expect(page.locator("._scf_row_nav_item._scf_active")).toHaveText("16");
+    for (const [width, height] of [[1920, 900], [1280, 720], [480, 340], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await expect.poll(() => titles.evaluateAll((names) => {
+        const root = names[0].getRootNode() as ShadowRoot;
+        const right = root.querySelector("._scf_comp")!.clientWidth;
+        const box = (selector: string) => root.querySelector(selector)!.getBoundingClientRect();
+        const nav = box("._scf_row_nav");
+        const active = box("._scf_row_nav_item._scf_active");
+        const close = box("._scf_close_btn");
+        const toolbar = box("._scf_toolbar");
+        if (active.top < nav.top - 1 || active.bottom > nav.bottom + 1) return false;
+        if (close.bottom > toolbar.top) return false;
+        return names.every((name) => {
+          const rect = name.parentElement!.getBoundingClientRect();
+          return rect.width > 0 && rect.left >= 0 && rect.right <= right + 0.5 &&
+            name.scrollWidth <= name.clientWidth + 1 &&
+            [close, nav, toolbar].every((c) => rect.right <= c.left || rect.left >= c.right || rect.bottom <= c.top);
+        });
+      })).toBe(true);
+    }
+    await page.keyboard.press("KeyO");
+    await expect(page.locator("._scf_nav_map")).toBeVisible();
+    await expect.poll(() => page.locator("._scf_row_nav").evaluate((nav) => {
+      const map = (nav.getRootNode() as ShadowRoot).querySelector("._scf_nav_map")!;
+      return nav.getBoundingClientRect().bottom <= map.getBoundingClientRect().top;
+    })).toBe(true);
+    await page.keyboard.press("6");
+    await expect(page.locator("._scf_comp_label_item").last()).toHaveCSS("opacity", "1");
+    await page.getByRole("button", { name: "Choose visible sources" }).click();
+    const options = page.locator("._scf_source_option_name");
+    await expect(options).toHaveText(LONG_SOURCE_TITLES.map((name) => name.replace(/ \(B\)$/, "")));
+    expect(await options.evaluateAll((items) => items.every((el) => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
+  });
+}
+
 test("filled source banner centers each title block and indents wrapped names after its number", async ({ page }) => {
   await page.setViewportSize({ width: 400, height: 720 });
   await page.goto("/");
@@ -2160,9 +2223,24 @@ test("filled source banner centers each title block and indents wrapped names af
   await expect(firstName).toHaveCSS("overflow-wrap", "anywhere");
   expect(await firstName.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThan(16);
 
+  // When the complete list would cover the picture, the current title
+  // stays readable and follows the selection. Restore all titles on resize.
+  await page.setViewportSize({ width: 320, height: 480 });
+  await page.keyboard.press("Digit9");
+  await expect(items).toHaveCount(1);
+  await expect(items.first()).toContainText("9/12");
+  await expect(firstName).toHaveText("(B) An exceptionally long source label that must wrap to fit 9");
+  await page.setViewportSize({ width: 400, height: 720 });
+  await expect(items).toHaveCount(12);
+
   await page.keyboard.press("ArrowDown");
   await expect(label.locator("._scf_comp_label_item").first()).toHaveText("1. (P) S1");
   await expect(label).toHaveCSS("font-size", "16px");
+  // With 12 short titles, even the two-digit indices must leave room for
+  // their names. A height-only check misses these overlapping columns.
+  expect(await items.evaluateAll((entries) => entries.every((item) =>
+    item.scrollWidth <= item.clientWidth + 1 && item.lastElementChild!.clientWidth > 0
+  ))).toBe(true);
 });
 
 test("source banner compacts a one- or two-character orphan but keeps a longer second line", async ({ page }) => {

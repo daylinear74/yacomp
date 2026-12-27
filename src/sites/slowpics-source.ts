@@ -87,10 +87,14 @@ export function extractCollection(html: string): SlowPicsCollection | null {
   return null;
 }
 
-/** A slow.pics source label is often abbreviated/dotted ("(B) Source.Name").
- *  Mirror the on-page slow.pics reader's cleanup. */
-function cleanSourceName(name: string): string {
-  return name.replace(/^\([BIP]\)\s*/, "").replaceAll(".", " ").trim();
+/** Read filename separators as spaces, keeping numbers like CM v2.9 intact. */
+export function slowPicsDisplayName(name: string): string {
+  return name.replace(/(?<!\d)\.|\.(?!\d)/g, " ").trim();
+}
+
+/** Frame types belong to individual shots, not the persistent source menu. */
+export function slowPicsSourceName(name: string): string {
+  return slowPicsDisplayName(name).replace(/^\([BIP]\)\s*|\s+\([BIP]\)$/g, "");
 }
 
 const SLOWPICS_CDN = "https://i.slow.pics/";
@@ -99,7 +103,7 @@ const SLOWPICS_CDN = "https://i.slow.pics/";
 export function collectionToGridInfo(col: SlowPicsCollection): SlowPicsGridInfo | null {
   const comps = col.comparisons;
   if (!comps || !comps.length || !comps[0].images?.length) return null;
-  const names = comps[0].images.map((im) => cleanSourceName(im.name));
+  const names = comps[0].images.map((im) => slowPicsSourceName(im.name));
   const numCols = names.length;
   if (numCols < 1) return null;
   const imageUrls = comps.map((c) => c.images.map((im) => SLOWPICS_CDN + im.publicFileName));
@@ -110,19 +114,24 @@ export function collectionToGridInfo(col: SlowPicsCollection): SlowPicsGridInfo 
 
 const cache = new Map<string, Promise<SlowPicsGridInfo | null>>();
 
-// Persistent cache (across page loads) — a slow.pics collection is immutable, so
-// once fetched we never need to hit the ~1s network round-trip again.
+// Collections are immutable, but older cached names lost decimal points.
+// Refresh those entries in place and retain their grids if the fetch fails.
 const PERSIST_PREFIX = "_scf_slowpics_";
-function persistGet(key: string): SlowPicsGridInfo | null {
+const TITLE_VERSION = 2;
+type CachedGrid = SlowPicsGridInfo & { titleVersion?: number };
+
+function persistGet(key: string): CachedGrid | null {
   if (typeof GM_getValue !== "function") return null;
   try {
     const raw = GM_getValue(PERSIST_PREFIX + key, "");
-    return raw ? (JSON.parse(raw) as SlowPicsGridInfo) : null;
+    return raw ? (JSON.parse(raw) as CachedGrid) : null;
   } catch { return null; }
 }
 function persistSet(key: string, info: SlowPicsGridInfo): void {
   if (typeof GM_setValue !== "function") return;
-  try { GM_setValue(PERSIST_PREFIX + key, JSON.stringify(info)); } catch { /* quota */ }
+  try {
+    GM_setValue(PERSIST_PREFIX + key, JSON.stringify({ ...info, titleVersion: TITLE_VERSION }));
+  } catch { /* quota */ }
 }
 
 function gmGet(url: string): Promise<string | null> {
@@ -145,17 +154,16 @@ export function fetchSlowPicsGridInfo(key: string): Promise<SlowPicsGridInfo | n
   const cached = cache.get(key);
   if (cached) return cached;
   const persisted = persistGet(key);
-  if (persisted) {
+  if (persisted?.titleVersion === TITLE_VERSION) {
     const p = Promise.resolve(persisted);
     cache.set(key, p);
     return p;
   }
   const p = gmGet(`https://slow.pics/c/${key}`).then((html) => {
-    if (!html) return null;
-    const col = extractCollection(html);
+    const col = html ? extractCollection(html) : null;
     const info = col ? collectionToGridInfo(col) : null;
     if (info) persistSet(key, info);
-    return info;
+    return info ?? persisted;
   });
   cache.set(key, p);
   return p;

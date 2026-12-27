@@ -3,6 +3,7 @@ import {
   parseSlowPicsKey,
   extractCollection,
   collectionToGridInfo,
+  fetchSlowPicsGridInfo,
 } from "../../src/sites/slowpics-source";
 
 // Real shape captured from https://slow.pics/c/cAjHr45r (the "dirty line" fix):
@@ -55,9 +56,49 @@ describe("extractCollection + collectionToGridInfo", () => {
       "Source A", "Encode B",
     ]);
   });
+  test("keeps version and gamma numbers while dropping per-shot suffixes", () => {
+    const info = collectionToGridInfo({ comparisons: [{ images: [
+      { name: "JPN.UHD (CM v2.9/FEL) (B)", publicFileName: "a.webp" },
+      { name: "(P) Encode.X (Gamma=0.92)", publicFileName: "b.webp" },
+    ] }] });
+    expect(info?.names).toEqual(["JPN UHD (CM v2.9/FEL)", "Encode X (Gamma=0.92)"]);
+  });
   test("returns null when no collection present", () => {
     expect(extractCollection("<html>no data here</html>")).toBeNull();
   });
+});
+
+test("refreshes old cached titles once, keeping an offline comparison usable", async () => {
+  const gm = globalThis as Record<string, unknown>;
+  const old = { names: ["UHD v2 9 (B)"], numCols: 1, imageUrls: [["https://i.slow.pics/x.png"]] };
+  let stored = JSON.stringify(old);
+  let requests = 0;
+  const stubs = {
+    GM_getValue: () => stored,
+    GM_setValue: (_key: string, value: string) => { stored = value; },
+    GM_xmlhttpRequest: (request: GMXHRDetails) => {
+      requests++;
+      if (request.url.endsWith("Offline")) return request.ontimeout?.();
+      request.onload?.({
+        status: 200,
+        responseText: 'var collection = {"comparisons":[{"images":[{"name":"UHD v2.9 (B)","publicFileName":"x.png"}]}]}',
+      });
+    },
+  };
+  const previous = new Map(Object.keys(stubs).map((key) => [key, gm[key]]));
+  Object.assign(gm, stubs);
+  try {
+    expect(await fetchSlowPicsGridInfo("CachedOffline")).toEqual(old);
+    expect((await fetchSlowPicsGridInfo("CachedRefresh"))?.names).toEqual(["UHD v2.9"]);
+    // A different in-memory key reads the value persisted by the refresh.
+    expect((await fetchSlowPicsGridInfo("CachedReload"))?.names).toEqual(["UHD v2.9"]);
+    expect(requests).toBe(2);
+  } finally {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete gm[key];
+      else gm[key] = value;
+    }
+  }
 });
 
 import { buildRescueGridPartition } from "../../src/sites/hdbits-slowpics";
